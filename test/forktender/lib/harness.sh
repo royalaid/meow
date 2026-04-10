@@ -117,18 +117,18 @@ ensure_base_vnet() {
     return 0  # already resolved (by prior test file or env)
   fi
 
-  # --fresh: delete existing before re-creating
-  if [[ "$HARNESS_FRESH" == "true" && -n "$BASE_VNET_URL" ]]; then
-    echo -e "${YELLOW}[harness]${NC} --fresh: deleting existing Base VNet"
+  # --fresh: delete existing by slug before re-creating
+  if [[ "$HARNESS_FRESH" == "true" ]]; then
+    echo -e "${YELLOW}[harness]${NC} --fresh: deleting existing Base VNet (if any)"
     forktender delete "$BASE_SLUG" --json >/dev/null 2>&1 || true
     BASE_VNET_URL=""
     BASE_VNET_ID=""
     BASE_FUNDED_SNAPSHOT=""
   fi
 
-  # Try to reuse existing VNet by slug
+  # Try to reuse existing VNet by slug (skipped if --fresh just deleted it)
   local resolved
-  if resolved=$(_resolve_vnet "$BASE_SLUG"); then
+  if [[ "$HARNESS_FRESH" != "true" ]] && resolved=$(_resolve_vnet "$BASE_SLUG"); then
     BASE_VNET_ID=$(echo "$resolved" | awk '{print $1}')
     BASE_VNET_URL=$(echo "$resolved" | awk '{print $2}')
     echo -e "${GREEN}[harness]${NC} Reusing Base VNet: $BASE_VNET_ID"
@@ -152,8 +152,8 @@ ensure_mainnet_vnet() {
     return 0
   fi
 
-  if [[ "$HARNESS_FRESH" == "true" && -n "$MAINNET_VNET_URL" ]]; then
-    echo -e "${YELLOW}[harness]${NC} --fresh: deleting existing Mainnet VNet"
+  if [[ "$HARNESS_FRESH" == "true" ]]; then
+    echo -e "${YELLOW}[harness]${NC} --fresh: deleting existing Mainnet VNet (if any)"
     forktender delete "$MAINNET_SLUG" --json >/dev/null 2>&1 || true
     MAINNET_VNET_URL=""
     MAINNET_VNET_ID=""
@@ -161,7 +161,7 @@ ensure_mainnet_vnet() {
   fi
 
   local resolved
-  if resolved=$(_resolve_vnet "$MAINNET_SLUG"); then
+  if [[ "$HARNESS_FRESH" != "true" ]] && resolved=$(_resolve_vnet "$MAINNET_SLUG"); then
     MAINNET_VNET_ID=$(echo "$resolved" | awk '{print $1}')
     MAINNET_VNET_URL=$(echo "$resolved" | awk '{print $2}')
     echo -e "${GREEN}[harness]${NC} Reusing Mainnet VNet: $MAINNET_VNET_ID"
@@ -341,10 +341,15 @@ normalize() {
 }
 
 # uint256-safe comparison using Python (bash arithmetic overflows at 2^63)
+# Also handles boolean strings (true/false) from cast output
 _py_cmp() {
   python3 -c "
-a = int('${1:-0}')
-b = int('${2:-0}')
+def parse(v):
+    if v.lower() == 'true': return 1
+    if v.lower() == 'false': return 0
+    return int(v)
+a = parse('${1:-0}')
+b = parse('${2:-0}')
 op = '${3}'
 if op == 'eq': exit(0 if a == b else 1)
 if op == 'gt': exit(0 if a > b else 1)
