@@ -55,16 +55,8 @@ _resolve_vnet() {
   return 1
 }
 
-_create_and_fund_base() {
-  echo -e "${BLUE}[harness]${NC} Creating Base VNet: $BASE_SLUG"
-  local result
-  result=$(forktender create --name "PSM V2 Base Tests" --slug "$BASE_SLUG" --chain 8453 --explorer --json)
-  BASE_VNET_ID=$(echo "$result" | jq -r '.vnet.id')
-  BASE_VNET_URL=$(forktender get "$BASE_VNET_ID" --show-secrets --json | jq -r '.vnet.admin_rpc_url')
-  CREATED_BASE_THIS_SESSION=true
-  echo -e "${GREEN}[harness]${NC} Base VNet created: $BASE_VNET_ID"
-
-  # Fund accounts and PSMs
+# Fund all Base accounts and PSMs, then take a baseline snapshot.
+_fund_and_snapshot_base() {
   echo -e "${BLUE}[harness]${NC} Funding Base accounts..."
   fund_eth "$BASE_VNET_URL" "$PSM_OWNER" 10
   fund_eth "$BASE_VNET_URL" "$TEST_USER_1" 10
@@ -76,21 +68,23 @@ _create_and_fund_base() {
     fund_erc20_max "$BASE_VNET_URL" "$BASE_MAI" "$psm"
   done
   echo -e "${GREEN}[harness]${NC} Base accounts funded"
-
-  # Take funded-baseline snapshot
   BASE_FUNDED_SNAPSHOT=$(take_snapshot "$BASE_VNET_URL")
   echo -e "${GREEN}[harness]${NC} Base funded-baseline snapshot: $BASE_FUNDED_SNAPSHOT"
 }
 
-_create_and_fund_mainnet() {
-  echo -e "${BLUE}[harness]${NC} Creating Mainnet VNet: $MAINNET_SLUG"
+_create_and_fund_base() {
+  echo -e "${BLUE}[harness]${NC} Creating Base VNet: $BASE_SLUG"
   local result
-  result=$(forktender create --name "PSM V2 Mainnet Tests" --slug "$MAINNET_SLUG" --chain 1 --explorer --json)
-  MAINNET_VNET_ID=$(echo "$result" | jq -r '.vnet.id')
-  MAINNET_VNET_URL=$(forktender get "$MAINNET_VNET_ID" --show-secrets --json | jq -r '.vnet.admin_rpc_url')
-  CREATED_MAINNET_THIS_SESSION=true
-  echo -e "${GREEN}[harness]${NC} Mainnet VNet created: $MAINNET_VNET_ID"
+  result=$(forktender create --name "PSM V2 Base Tests" --slug "$BASE_SLUG" --chain 8453 --explorer --json)
+  BASE_VNET_ID=$(echo "$result" | jq -r '.vnet.id')
+  BASE_VNET_URL=$(forktender get "$BASE_VNET_ID" --show-secrets --json | jq -r '.vnet.admin_rpc_url')
+  CREATED_BASE_THIS_SESSION=true
+  echo -e "${GREEN}[harness]${NC} Base VNet created: $BASE_VNET_ID"
+  _fund_and_snapshot_base
+}
 
+# Fund all Mainnet accounts and PSMs, then take a baseline snapshot.
+_fund_and_snapshot_mainnet() {
   echo -e "${BLUE}[harness]${NC} Funding Mainnet accounts..."
   fund_eth "$MAINNET_VNET_URL" "$PSM_OWNER" 10
   fund_eth "$MAINNET_VNET_URL" "$TEST_USER_1" 10
@@ -102,9 +96,19 @@ _create_and_fund_mainnet() {
     fund_erc20_max "$MAINNET_VNET_URL" "$MAINNET_MAI" "$psm"
   done
   echo -e "${GREEN}[harness]${NC} Mainnet accounts funded"
-
   MAINNET_FUNDED_SNAPSHOT=$(take_snapshot "$MAINNET_VNET_URL")
   echo -e "${GREEN}[harness]${NC} Mainnet funded-baseline snapshot: $MAINNET_FUNDED_SNAPSHOT"
+}
+
+_create_and_fund_mainnet() {
+  echo -e "${BLUE}[harness]${NC} Creating Mainnet VNet: $MAINNET_SLUG"
+  local result
+  result=$(forktender create --name "PSM V2 Mainnet Tests" --slug "$MAINNET_SLUG" --chain 1 --explorer --json)
+  MAINNET_VNET_ID=$(echo "$result" | jq -r '.vnet.id')
+  MAINNET_VNET_URL=$(forktender get "$MAINNET_VNET_ID" --show-secrets --json | jq -r '.vnet.admin_rpc_url')
+  CREATED_MAINNET_THIS_SESSION=true
+  echo -e "${GREEN}[harness]${NC} Mainnet VNet created: $MAINNET_VNET_ID"
+  _fund_and_snapshot_mainnet
 }
 
 # Ensure a Base VNet exists — reuses by slug, creates + funds if needed.
@@ -128,12 +132,11 @@ ensure_base_vnet() {
     BASE_VNET_ID=$(echo "$resolved" | awk '{print $1}')
     BASE_VNET_URL=$(echo "$resolved" | awk '{print $2}')
     echo -e "${GREEN}[harness]${NC} Reusing Base VNet: $BASE_VNET_ID"
-    # Revert to funded baseline if we have a snapshot, otherwise re-fund
     if [[ -n "$BASE_FUNDED_SNAPSHOT" ]]; then
       revert_snapshot "$BASE_VNET_URL" "$BASE_FUNDED_SNAPSHOT"
     else
-      # VNet exists but no snapshot — take one now (assumes already funded from prior run)
-      BASE_FUNDED_SNAPSHOT=$(take_snapshot "$BASE_VNET_URL")
+      # No funded snapshot from this session — re-fund and snapshot
+      _fund_and_snapshot_base
     fi
     return 0
   fi
@@ -165,7 +168,7 @@ ensure_mainnet_vnet() {
     if [[ -n "$MAINNET_FUNDED_SNAPSHOT" ]]; then
       revert_snapshot "$MAINNET_VNET_URL" "$MAINNET_FUNDED_SNAPSHOT"
     else
-      MAINNET_FUNDED_SNAPSHOT=$(take_snapshot "$MAINNET_VNET_URL")
+      _fund_and_snapshot_mainnet
     fi
     return 0
   fi
