@@ -281,6 +281,11 @@ psm_call() {
   cast call "$psm" "$sig" "$@" --rpc-url "$url"
 }
 
+# Gas limit for all transactions. Fork gas estimation underestimates for deep call
+# stacks (e.g., PSM → Beefy vault → strategy → Morpho → USDC proxy → blacklist check).
+# 10M gas is generous but safe — real Base block limit is 60M.
+TX_GAS_LIMIT="${TX_GAS_LIMIT:-10000000}"
+
 # Send a transaction (cast send --unlocked)
 psm_send() {
   local url="$1"
@@ -288,7 +293,7 @@ psm_send() {
   local psm="$3"
   local sig="$4"
   shift 4
-  cast send "$psm" "$sig" "$@" --from "$from" --unlocked --rpc-url "$url" 2>&1
+  cast send "$psm" "$sig" "$@" --from "$from" --unlocked --gas-limit "$TX_GAS_LIMIT" --rpc-url "$url" 2>&1
 }
 
 # Send a transaction and expect it to revert — returns 0 if it reverted, 1 if it succeeded
@@ -299,7 +304,7 @@ expect_revert() {
   local sig="$4"
   shift 4
   local output
-  if output=$(cast send "$psm" "$sig" "$@" --from "$from" --unlocked --rpc-url "$url" 2>&1); then
+  if output=$(cast send "$psm" "$sig" "$@" --from "$from" --unlocked --gas-limit "$TX_GAS_LIMIT" --rpc-url "$url" 2>&1); then
     # Check if the transaction reverted (status 0)
     local status
     status=$(echo "$output" | grep -i "status" | head -1 | grep -oE '0x[0-9a-fA-F]+|[0-9]+' | tail -1)
@@ -320,7 +325,7 @@ approve() {
   local spender="$4"
   local amount="$5"
   cast send "$token" "approve(address,uint256)" "$spender" "$amount" \
-    --from "$from" --unlocked --rpc-url "$url" >/dev/null 2>&1
+    --from "$from" --unlocked --gas-limit "$TX_GAS_LIMIT" --rpc-url "$url" >/dev/null 2>&1
 }
 
 # Read ERC20 balance
