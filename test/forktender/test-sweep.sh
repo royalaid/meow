@@ -72,23 +72,12 @@ test_sweep_no_idle_usdc() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  local gem="$BASE_GAUNTLET_PRIME_GEM"
-
-  # Record state before — no idle USDC transferred
-  local liq_before shares_before
-  liq_before=$(psm_call "$URL" "$PSM" "totalStableLiquidity()(uint256)")
-  shares_before=$(balance_of "$URL" "$gem" "$PSM")
-
-  # Owner calls sweep() with nothing to sweep
-  psm_send "$URL" "$PSM_OWNER" "$PSM" "sweep()" >/dev/null
-
-  # Verify state unchanged
-  local liq_after shares_after
-  liq_after=$(psm_call "$URL" "$PSM" "totalStableLiquidity()(uint256)")
-  shares_after=$(balance_of "$URL" "$gem" "$PSM")
-
-  assert_eq "$(normalize "$liq_after")" "$(normalize "$liq_before")" "totalStableLiquidity should be unchanged when nothing to sweep"
-  assert_eq "$(normalize "$shares_after")" "$(normalize "$shares_before")" "Beefy shares should be unchanged when nothing to sweep"
+  # V2 sweep() reverts with InvalidAmount() when there is no idle USDC (balance == 0)
+  if expect_revert "$URL" "$PSM_OWNER" "$PSM" "sweep()"; then
+    true
+  else
+    return 1
+  fi
 
   revert_snapshot "$URL" "$snap"
 }
