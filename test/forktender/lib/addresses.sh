@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# PSM V2 Forktender test addresses
+# All addresses are checksummed. Amounts are in raw token units unless noted.
+
+# ── Owner (same on both chains) ──────────────────────────────────────────────
+PSM_OWNER="0x93798Ef7e3A621d7C4EfF22eDA50B931fE57a3cF"
+
+# ── Test accounts (arbitrary, funded by harness) ─────────────────────────────
+TEST_USER_1="0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+TEST_USER_2="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+TEST_GUARDIAN="0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+
+# ── Base (chain 8453) ────────────────────────────────────────────────────────
+BASE_CHAIN_ID=8453
+BASE_USDC="0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+BASE_MAI="0xbf1aeA8670D2528E08334083616dD9C5F3B087aE"
+
+# PSM addresses
+BASE_GAUNTLET_PRIME_PSM="0xDdFfa202E803420803F158Fa7f9A2a66F9453BC6"
+BASE_GAUNTLET_FRONTIER_PSM="0x0D5Fe1c9dd2B77c084D81e770C4351F9a48Facf4"
+BASE_STEAKHOUSE_PSM="0xE0391088854da83822849231c5381A6C5aD98cFD"
+
+# Beefy vault (gem) addresses
+BASE_GAUNTLET_PRIME_GEM="0xCCB979379754d605FB4819A3e394D2e4087fC70e"
+BASE_GAUNTLET_FRONTIER_GEM="0x83152eE78d8f20Bba134A5FF000D551355Ce3996"
+BASE_STEAKHOUSE_GEM="0xF1C55b6E063ee90A33FFE62deBe618962bae021e"
+
+# All Base PSMs (for iteration)
+BASE_PSMS=(
+  "$BASE_GAUNTLET_PRIME_PSM"
+  "$BASE_GAUNTLET_FRONTIER_PSM"
+  "$BASE_STEAKHOUSE_PSM"
+)
+BASE_PSM_NAMES=(
+  "Gauntlet Prime"
+  "Gauntlet Frontier"
+  "Steakhouse"
+)
+
+# ── Ethereum Mainnet (chain 1) ───────────────────────────────────────────────
+MAINNET_CHAIN_ID=1
+MAINNET_USDC="0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+MAINNET_MAI="0x8D6CeBD76f18E1558D4DB88138e2DeFB3909fAD6"
+
+MAINNET_STEAKHOUSE_PSM="0x7a4ddc19530db345f05ffe75b3086b04d3b1d99c"
+MAINNET_STEAKHOUSE_GEM="0x562Ea6FfFD1293b9433E7b81A2682C31892ea013"
+
+# All Mainnet PSMs
+MAINNET_PSMS=(
+  "$MAINNET_STEAKHOUSE_PSM"
+)
+MAINNET_PSM_NAMES=(
+  "Steakhouse Smokehouse"
+)
+
+# ── Constants ────────────────────────────────────────────────────────────────
+USDC_DECIMALS=6
+MAI_DECIMALS=18
+THREE_DAYS_SECONDS=259200      # 3 * 24 * 60 * 60
+THIRTY_DAYS_SECONDS=2592000    # 30 * 24 * 60 * 60
+TWO_DAYS_SECONDS=172800        # 2 * 24 * 60 * 60
+
+# Fee config (per QCI 250)
+DEPOSIT_FEE_BPS=0
+WITHDRAWAL_FEE_BPS=30
+MINIMUM_FEE=1000000            # $1 in USDC (6 decimals)
