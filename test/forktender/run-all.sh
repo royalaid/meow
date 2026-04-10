@@ -1,43 +1,39 @@
 #!/usr/bin/env bash
 # Run all PSM V2 Forktender integration tests
-# Usage: ./run-all.sh [test-name]
-#   No args: run all tests
-#   test-name: run a specific test (e.g., "deposit", "withdrawal", "sweep")
+#
+# Usage: ./run-all.sh [options] [test-name]
+#   No args:    run all tests
+#   test-name:  run a specific test (e.g., "deposit", "withdrawal", "sweep")
+#
+# Options:
+#   --cleanup   Delete VNets after run (default: leave for reuse)
+#   --fresh     Force re-create VNets (delete existing + create new)
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/lib/harness.sh"
+RUNNER_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# Cleanup on exit
-trap cleanup EXIT
+# ── Parse flags ──────────────────────────────────────────────────────────────
+FILTER="all"
+for arg in "$@"; do
+  case "$arg" in
+    --cleanup) export HARNESS_CLEANUP=true ;;
+    --fresh)   export HARNESS_FRESH=true ;;
+    -*)        echo "Unknown flag: $arg"; exit 1 ;;
+    *)         FILTER="$arg" ;;
+  esac
+done
+
+source "$RUNNER_DIR/lib/harness.sh"
 
 echo "╔══════════════════════════════════════════════════════╗"
 echo "║  PSM V2 Forktender Integration Tests                ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
 
-# ── Create VNets ─────────────────────────────────────────────────────────────
-create_base_vnet "psm-v2-base-tests"
-create_mainnet_vnet "psm-v2-mainnet-tests"
+# VNets are created lazily by each test file via ensure_base_vnet / ensure_mainnet_vnet.
+# No upfront creation needed — first test file to need a chain creates it.
 
-# Fund owner, test accounts, and PSMs on both VNets
-echo -e "${BLUE}[harness]${NC} Funding accounts..."
-fund_owner "$BASE_VNET_URL"
-fund_owner "$MAINNET_VNET_URL"
-fund_test_user "$BASE_VNET_URL"    "$TEST_USER_1"
-fund_test_user "$BASE_VNET_URL"    "$TEST_USER_2"
-fund_test_user "$MAINNET_VNET_URL" "$TEST_USER_1"
-fund_test_user "$MAINNET_VNET_URL" "$TEST_USER_2"
-fund_eth "$BASE_VNET_URL" "$TEST_GUARDIAN" 10
-fund_eth "$MAINNET_VNET_URL" "$TEST_GUARDIAN" 10
-# PSMs need MAI liquidity to distribute to depositors
-fund_psms_with_mai "$BASE_VNET_URL"
-fund_psms_with_mai "$MAINNET_VNET_URL"
-echo -e "${GREEN}[harness]${NC} Accounts funded"
-echo ""
-
-# ── Determine which tests to run ─────────────────────────────────────────────
-FILTER="${1:-all}"
+# ── Run test files ───────────────────────────────────────────────────────────
 
 run_test_file() {
   local file="$1"
@@ -50,25 +46,30 @@ run_test_file() {
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo " Running: $name"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  # Export VNet URLs so test scripts can access them
-  export BASE_VNET_URL MAINNET_VNET_URL
+  # Export VNet state so child test scripts reuse the same VNets
+  export BASE_VNET_URL MAINNET_VNET_URL BASE_VNET_ID MAINNET_VNET_ID
+  export BASE_FUNDED_SNAPSHOT MAINNET_FUNDED_SNAPSHOT
+  export HARNESS_CLEANUP HARNESS_FRESH
   bash "$file"
+  # After first test file runs, --fresh has done its job — don't re-delete on next file
+  export HARNESS_FRESH=false
 }
 
-# Run test files in order
 for test_file in \
-  "$SCRIPT_DIR/test-deposit.sh" \
-  "$SCRIPT_DIR/test-withdrawal.sh" \
-  "$SCRIPT_DIR/test-sweep.sh" \
-  "$SCRIPT_DIR/test-evacuation.sh" \
-  "$SCRIPT_DIR/test-force-settle.sh" \
-  "$SCRIPT_DIR/test-upgrade.sh" \
-  "$SCRIPT_DIR/test-access-control.sh" \
-  "$SCRIPT_DIR/test-fees-and-decimals.sh" \
-  "$SCRIPT_DIR/test-limits-and-admin.sh" \
-  "$SCRIPT_DIR/test-cross-psm.sh" \
+  "$RUNNER_DIR/test-deposit.sh" \
+  "$RUNNER_DIR/test-withdrawal.sh" \
+  "$RUNNER_DIR/test-sweep.sh" \
+  "$RUNNER_DIR/test-evacuation.sh" \
+  "$RUNNER_DIR/test-force-settle.sh" \
+  "$RUNNER_DIR/test-upgrade.sh" \
+  "$RUNNER_DIR/test-access-control.sh" \
+  "$RUNNER_DIR/test-fees-and-decimals.sh" \
+  "$RUNNER_DIR/test-limits-and-admin.sh" \
+  "$RUNNER_DIR/test-cross-psm.sh" \
 ; do
   if [[ -f "$test_file" ]]; then
     run_test_file "$test_file"
   fi
 done
+
+# Cleanup happens via _harness_exit trap (only if --cleanup was passed)

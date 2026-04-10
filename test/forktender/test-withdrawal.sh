@@ -18,7 +18,6 @@ MAI="$BASE_MAI"
 # Deposit USDC so PSM has liquidity, return MAI to user for withdrawal tests
 setup_with_deposit() {
   local amount="${1:-10000000000}"  # default 10k USDC
-  fund_test_user "$URL" "$TEST_USER_1"
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
   approve "$URL" "$TEST_USER_1" "$MAI" "$PSM" "$(cast max-uint)"
   psm_send "$URL" "$TEST_USER_1" "$PSM" "deposit(uint256)" "$amount" >/dev/null
@@ -179,7 +178,6 @@ test_withdraw_before_delay_reverts() {
 test_withdraw_no_pending_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
-  fund_eth "$URL" "$TEST_USER_1" 10
 
   if expect_revert "$URL" "$TEST_USER_1" "$PSM" "withdraw()"; then
     true

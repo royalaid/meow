@@ -16,7 +16,6 @@ MAI="$BASE_MAI"
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 setup_deposit() {
-  fund_test_user "$URL" "$TEST_USER_1"
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
 }
 
@@ -32,7 +31,6 @@ test_guardian_can_evacuate() {
   psm_send "$URL" "$TEST_USER_1" "$PSM" "deposit(uint256)" 5000000000 >/dev/null
 
   # Set guardian
-  fund_eth "$URL" "$TEST_GUARDIAN" 10
   psm_send "$URL" "$PSM_OWNER" "$PSM" "setGuardian(address,bool)" "$TEST_GUARDIAN" true >/dev/null
 
   # Guardian calls evacuateVault() — should succeed
@@ -50,7 +48,6 @@ test_removed_guardian_cannot_evacuate() {
   psm_send "$URL" "$TEST_USER_1" "$PSM" "deposit(uint256)" 5000000000 >/dev/null
 
   # Set then remove guardian
-  fund_eth "$URL" "$TEST_GUARDIAN" 10
   psm_send "$URL" "$PSM_OWNER" "$PSM" "setGuardian(address,bool)" "$TEST_GUARDIAN" true >/dev/null
   psm_send "$URL" "$PSM_OWNER" "$PSM" "setGuardian(address,bool)" "$TEST_GUARDIAN" false >/dev/null
 
@@ -132,8 +129,6 @@ test_transfer_ownership() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  fund_eth "$URL" "$TEST_USER_2" 10
-
   # Transfer ownership to TEST_USER_2
   psm_send "$URL" "$PSM_OWNER" "$PSM" "transferOwnership(address)" "$TEST_USER_2" >/dev/null
 
@@ -155,7 +150,6 @@ test_guardian_cannot_sweep() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  fund_eth "$URL" "$TEST_GUARDIAN" 10
   psm_send "$URL" "$PSM_OWNER" "$PSM" "setGuardian(address,bool)" "$TEST_GUARDIAN" true >/dev/null
 
   if expect_revert "$URL" "$TEST_GUARDIAN" "$PSM" "sweep()"; then
@@ -172,7 +166,6 @@ test_guardian_cannot_set_paused() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  fund_eth "$URL" "$TEST_GUARDIAN" 10
   psm_send "$URL" "$PSM_OWNER" "$PSM" "setGuardian(address,bool)" "$TEST_GUARDIAN" true >/dev/null
 
   local deposit_selector
@@ -192,7 +185,6 @@ test_guardian_cannot_transfer_ownership() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  fund_eth "$URL" "$TEST_GUARDIAN" 10
   psm_send "$URL" "$PSM_OWNER" "$PSM" "setGuardian(address,bool)" "$TEST_GUARDIAN" true >/dev/null
 
   if expect_revert "$URL" "$TEST_GUARDIAN" "$PSM" "transferOwnership(address)" "$TEST_GUARDIAN"; then
@@ -209,8 +201,6 @@ test_non_owner_cannot_set_guardian() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  fund_eth "$URL" "$TEST_USER_1" 10
-
   if expect_revert "$URL" "$TEST_USER_1" "$PSM" "setGuardian(address,bool)" "$TEST_USER_1" true; then
     true
   else
@@ -224,8 +214,6 @@ test_non_owner_cannot_set_guardian() {
 test_non_owner_cannot_set_paused() {
   local snap
   snap=$(take_snapshot "$URL")
-
-  fund_eth "$URL" "$TEST_USER_1" 10
 
   local deposit_selector
   deposit_selector=$(cast sig "deposit(uint256)")

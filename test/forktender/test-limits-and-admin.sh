@@ -17,7 +17,6 @@ MAI="$BASE_MAI"
 
 setup_user_with_approval() {
   local amount="${1:-1000000000000}"  # default 1M USDC
-  fund_test_user "$URL" "$TEST_USER_1"
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
   approve "$URL" "$TEST_USER_1" "$MAI" "$PSM" "$(cast max-uint)"
 }
@@ -81,7 +80,6 @@ test_claim_fees_after_deposit() {
   local snap
   snap=$(take_snapshot "$URL")
   setup_user_with_approval
-  fund_owner "$URL"
 
   # Deposit 1000 USDC — minimum $1 fee applies (0 bps deposit fee, $1 min)
   deposit_as_user 1000000000
@@ -118,7 +116,6 @@ test_claim_fees_after_deposit() {
 test_withdraw_mai_excess() {
   local snap
   snap=$(take_snapshot "$URL")
-  fund_owner "$URL"
 
   # Fund PSM with extra MAI directly (not through deposit)
   local extra_mai="5000000000000000000000"  # 5000e18
@@ -147,7 +144,6 @@ test_minimum_reserves_blocks_withdrawal() {
   local snap
   snap=$(take_snapshot "$URL")
   setup_user_with_approval
-  fund_owner "$URL"
 
   # Deposit 10000 USDC to establish liquidity
   deposit_as_user 10000000000
@@ -183,7 +179,6 @@ test_withdraw_mai_all_reserved() {
   local snap
   snap=$(take_snapshot "$URL")
   setup_user_with_approval
-  fund_owner "$URL"
 
   # Deposit to get MAI
   deposit_as_user 5000000000
@@ -216,7 +211,6 @@ test_withdraw_mai_all_reserved() {
 test_claim_fees_non_owner_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
-  fund_eth "$URL" "$TEST_USER_1" 10
 
   if expect_revert "$URL" "$TEST_USER_1" "$PSM" "claimFees()"; then
     true
@@ -231,7 +225,6 @@ test_claim_fees_non_owner_reverts() {
 test_update_max_non_owner_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
-  fund_eth "$URL" "$TEST_USER_1" 10
 
   if expect_revert "$URL" "$TEST_USER_1" "$PSM" "updateMax(uint256,uint256)" 1000000000 1000000000; then
     true
@@ -246,7 +239,6 @@ test_update_max_non_owner_reverts() {
 test_set_minimum_reserves_non_owner_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
-  fund_eth "$URL" "$TEST_USER_1" 10
 
   if expect_revert "$URL" "$TEST_USER_1" "$PSM" "setMinimumReserves(uint256)" 1000000000; then
     true

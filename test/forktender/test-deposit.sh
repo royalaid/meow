@@ -17,7 +17,6 @@ MAI="$BASE_MAI"
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 setup_deposit() {
-  fund_test_user "$URL" "$TEST_USER_1"
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
 }
 
@@ -127,9 +126,7 @@ test_deposit_zero_reverts() {
 test_deposit_no_approval_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
-  # Fund user but do NOT approve
-  fund_test_user "$URL" "$TEST_USER_1"
-
+  # Do NOT approve — baseline funded user but no approval
   if expect_revert "$URL" "$TEST_USER_1" "$PSM" "deposit(uint256)" 1000000000; then
     true
   else

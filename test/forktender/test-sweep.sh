@@ -17,7 +17,6 @@ MAI="$BASE_MAI"
 
 # Fund TEST_USER_1 with USDC and approve PSM for deposits
 setup_user_with_usdc() {
-  fund_test_user "$URL" "$TEST_USER_1"
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
 }
 

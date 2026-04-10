@@ -20,9 +20,6 @@ RECIPIENT="$TEST_USER_2"
 # Deposit USDC so PSM has tokens to transfer during upgrade
 setup_with_deposit() {
   local amount="${1:-10000000000}"  # default 10k USDC
-  fund_test_user "$URL" "$TEST_USER_1"
-  fund_owner "$URL"
-  fund_eth "$URL" "$RECIPIENT" 10
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
   approve "$URL" "$TEST_USER_1" "$MAI" "$PSM" "$(cast max-uint)"
   psm_send "$URL" "$TEST_USER_1" "$PSM" "deposit(uint256)" "$amount" >/dev/null
@@ -33,7 +30,6 @@ setup_with_deposit() {
 test_set_upgrade_sets_stopped() {
   local snap
   snap=$(take_snapshot "$URL")
-  fund_owner "$URL"
 
   psm_send "$URL" "$PSM_OWNER" "$PSM" "setUpgrade()" >/dev/null
 
@@ -180,7 +176,6 @@ test_transfer_mai_respects_queued_reservation() {
 test_set_upgrade_non_owner_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
-  fund_eth "$URL" "$TEST_USER_1" 10
 
   if expect_revert "$URL" "$TEST_USER_1" "$PSM" "setUpgrade()"; then
     true

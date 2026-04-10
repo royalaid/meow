@@ -157,7 +157,6 @@ test_deposit_1000_usdc_all_base_psms() {
     local psm="${BASE_PSMS[$i]}"
     local name="${BASE_PSM_NAMES[$i]}"
 
-    fund_test_user "$BASE_VNET_URL" "$TEST_USER_1"
     approve "$BASE_VNET_URL" "$TEST_USER_1" "$BASE_USDC" "$psm" "$(cast max-uint)"
 
     local mai_before
@@ -185,7 +184,6 @@ test_full_withdrawal_lifecycle_gauntlet_prime() {
   local psm="$BASE_GAUNTLET_PRIME_PSM"
 
   # Deposit first to have liquidity and MAI
-  fund_test_user "$BASE_VNET_URL" "$TEST_USER_1"
   approve "$BASE_VNET_URL" "$TEST_USER_1" "$BASE_USDC" "$psm" "$(cast max-uint)"
   approve "$BASE_VNET_URL" "$TEST_USER_1" "$BASE_MAI" "$psm" "$(cast max-uint)"
   psm_send "$BASE_VNET_URL" "$TEST_USER_1" "$psm" "deposit(uint256)" 10000000000 >/dev/null

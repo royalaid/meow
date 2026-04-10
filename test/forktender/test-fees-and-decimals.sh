@@ -16,7 +16,6 @@ MAI="$BASE_MAI"
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 setup_deposit_user() {
-  fund_test_user "$URL" "$TEST_USER_1"
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
   approve "$URL" "$TEST_USER_1" "$MAI" "$PSM" "$(cast max-uint)"
 }
@@ -123,8 +122,6 @@ test_update_fees_bp() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  fund_owner "$URL"
-
   # updateFeesBP(10, 50) — 0.1% deposit, 0.5% withdrawal
   psm_send "$URL" "$PSM_OWNER" "$PSM" "updateFeesBP(uint256,uint256)" 10 50 >/dev/null
 
@@ -147,8 +144,6 @@ test_update_minimum_fees() {
   # Update minimum fees to $2 each, verify floor applies
   local snap
   snap=$(take_snapshot "$URL")
-
-  fund_owner "$URL"
 
   # updateMinimumFees(2000000, 2000000) — $2 min deposit, $2 min withdrawal
   psm_send "$URL" "$PSM_OWNER" "$PSM" "updateMinimumFees(uint256,uint256)" 2000000 2000000 >/dev/null

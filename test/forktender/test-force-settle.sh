@@ -21,7 +21,6 @@ setup_evacuated_with_queued_withdrawal() {
   local deposit_amount="${2:-10000000000}"        # 10k USDC
   local withdraw_mai="${3:-1000000000000000000000}" # 1000 MAI (1000e18)
 
-  fund_test_user "$URL" "$user"
   approve "$URL" "$user" "$USDC" "$PSM" "$(cast max-uint)"
   approve "$URL" "$user" "$MAI" "$PSM" "$(cast max-uint)"
   psm_send "$URL" "$user" "$PSM" "deposit(uint256)" "$deposit_amount" >/dev/null
@@ -82,8 +81,7 @@ test_force_settle_no_queued_withdrawal_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  # Fund user and deposit, but do NOT schedule a withdrawal
-  fund_test_user "$URL" "$TEST_USER_1"
+  # Deposit but do NOT schedule a withdrawal (baseline already funded user)
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
   psm_send "$URL" "$TEST_USER_1" "$PSM" "deposit(uint256)" 10000000000 >/dev/null
 
@@ -108,7 +106,6 @@ test_force_settle_non_owner_reverts() {
   advance_time "$URL" $((THIRTY_DAYS_SECONDS + 1))
 
   # Non-owner attempts forceSettle — should revert
-  fund_eth "$URL" "$TEST_USER_2" 1
   if expect_revert "$URL" "$TEST_USER_2" "$PSM" "forceSettle(address)" "$TEST_USER_1"; then
     true  # expected — only owner can force settle
   else
@@ -122,8 +119,7 @@ test_force_settle_not_evacuated_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
 
-  # Setup: deposit and schedule withdrawal, but do NOT evacuate
-  fund_test_user "$URL" "$TEST_USER_1"
+  # Setup: deposit and schedule withdrawal, but do NOT evacuate (baseline already funded)
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
   approve "$URL" "$TEST_USER_1" "$MAI" "$PSM" "$(cast max-uint)"
   psm_send "$URL" "$TEST_USER_1" "$PSM" "deposit(uint256)" 10000000000 >/dev/null

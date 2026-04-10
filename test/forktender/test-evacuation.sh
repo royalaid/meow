@@ -18,7 +18,6 @@ GEM="$BASE_GAUNTLET_PRIME_GEM"
 
 setup_with_deposit() {
   local amount="${1:-10000000000}"  # default 10k USDC
-  fund_test_user "$URL" "$TEST_USER_1"
   approve "$URL" "$TEST_USER_1" "$USDC" "$PSM" "$(cast max-uint)"
   approve "$URL" "$TEST_USER_1" "$MAI" "$PSM" "$(cast max-uint)"
   psm_send "$URL" "$TEST_USER_1" "$PSM" "deposit(uint256)" "$amount" >/dev/null
@@ -103,7 +102,6 @@ test_evacuate_as_guardian() {
   snap=$(take_snapshot "$URL")
   setup_with_deposit
   setup_guardian
-  fund_eth "$URL" "$TEST_GUARDIAN" 1
 
   # Evacuate as guardian
   psm_send "$URL" "$TEST_GUARDIAN" "$PSM" "evacuateVault()" >/dev/null
@@ -158,8 +156,7 @@ test_deposit_after_evacuation_reverts() {
 
   psm_send "$URL" "$PSM_OWNER" "$PSM" "evacuateVault()" >/dev/null
 
-  # Fund a second user for the deposit attempt
-  fund_test_user "$URL" "$TEST_USER_2"
+  # Second user tries to deposit (baseline already funded)
   approve "$URL" "$TEST_USER_2" "$USDC" "$PSM" "$(cast max-uint)"
 
   if expect_revert "$URL" "$TEST_USER_2" "$PSM" "deposit(uint256)" 1000000000; then
@@ -213,7 +210,6 @@ test_evacuate_as_random_user_reverts() {
   local snap
   snap=$(take_snapshot "$URL")
   setup_with_deposit
-  fund_eth "$URL" "$TEST_USER_2" 1
 
   if expect_revert "$URL" "$TEST_USER_2" "$PSM" "evacuateVault()"; then
     true

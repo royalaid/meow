@@ -11,11 +11,18 @@ BASE_VNET_URL="${BASE_VNET_URL:-}"
 MAINNET_VNET_URL="${MAINNET_VNET_URL:-}"
 BASE_VNET_ID="${BASE_VNET_ID:-}"
 MAINNET_VNET_ID="${MAINNET_VNET_ID:-}"
+BASE_FUNDED_SNAPSHOT="${BASE_FUNDED_SNAPSHOT:-}"
+MAINNET_FUNDED_SNAPSHOT="${MAINNET_FUNDED_SNAPSHOT:-}"
+CREATED_BASE_THIS_SESSION=false
+CREATED_MAINNET_THIS_SESSION=false
 PASS_COUNT=0
 FAIL_COUNT=0
 SKIP_COUNT=0
 CURRENT_TEST=""
-STANDALONE_VNET=false  # true if this script created the VNet (cleanup on exit)
+
+# ── CLI flags (parsed by callers before sourcing, or set as env vars) ────────
+HARNESS_CLEANUP="${HARNESS_CLEANUP:-false}"  # --cleanup: delete VNets on exit
+HARNESS_FRESH="${HARNESS_FRESH:-false}"      # --fresh: force re-create VNets
 
 # ── Colors ───────────────────────────────────────────────────────────────────
 RED='\033[0;31m'
@@ -25,90 +32,161 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # ── VNet Lifecycle ───────────────────────────────────────────────────────────
+# VNets are reused across runs via deterministic slugs. Create only when needed.
+# Use --cleanup to explicitly delete, --fresh to force re-create.
 
-create_base_vnet() {
-  local name="${1:-psm-base-tests-$(date +%s)}"
-  echo -e "${BLUE}[harness]${NC} Creating Base VNet: $name"
+BASE_SLUG="psm-v2-base-tests"
+MAINNET_SLUG="psm-v2-mainnet-tests"
+
+# Try to resolve an existing VNet by slug. Sets URL and ID vars if found.
+# Returns 0 if found, 1 if not found.
+_resolve_vnet() {
+  local slug="$1"
   local result
-  result=$(forktender create --name "$name" --chain 8453 --explorer --json)
+  if result=$(forktender get "$slug" --show-secrets --json 2>/dev/null); then
+    local id url
+    id=$(echo "$result" | jq -r '.vnet.id // empty')
+    url=$(echo "$result" | jq -r '.vnet.admin_rpc_url // empty')
+    if [[ -n "$id" && -n "$url" ]]; then
+      echo "$id $url"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+_create_and_fund_base() {
+  echo -e "${BLUE}[harness]${NC} Creating Base VNet: $BASE_SLUG"
+  local result
+  result=$(forktender create --name "PSM V2 Base Tests" --slug "$BASE_SLUG" --chain 8453 --explorer --json)
   BASE_VNET_ID=$(echo "$result" | jq -r '.vnet.id')
   BASE_VNET_URL=$(forktender get "$BASE_VNET_ID" --show-secrets --json | jq -r '.vnet.admin_rpc_url')
-  echo -e "${GREEN}[harness]${NC} Base VNet ready: $BASE_VNET_ID"
+  CREATED_BASE_THIS_SESSION=true
+  echo -e "${GREEN}[harness]${NC} Base VNet created: $BASE_VNET_ID"
+
+  # Fund accounts and PSMs
+  echo -e "${BLUE}[harness]${NC} Funding Base accounts..."
+  fund_eth "$BASE_VNET_URL" "$PSM_OWNER" 10
+  fund_eth "$BASE_VNET_URL" "$TEST_USER_1" 10
+  fund_erc20_max "$BASE_VNET_URL" "$BASE_USDC" "$TEST_USER_1"
+  fund_eth "$BASE_VNET_URL" "$TEST_USER_2" 10
+  fund_erc20_max "$BASE_VNET_URL" "$BASE_USDC" "$TEST_USER_2"
+  fund_eth "$BASE_VNET_URL" "$TEST_GUARDIAN" 10
+  for psm in "${BASE_PSMS[@]}"; do
+    fund_erc20_max "$BASE_VNET_URL" "$BASE_MAI" "$psm"
+  done
+  echo -e "${GREEN}[harness]${NC} Base accounts funded"
+
+  # Take funded-baseline snapshot
+  BASE_FUNDED_SNAPSHOT=$(take_snapshot "$BASE_VNET_URL")
+  echo -e "${GREEN}[harness]${NC} Base funded-baseline snapshot: $BASE_FUNDED_SNAPSHOT"
 }
 
-create_mainnet_vnet() {
-  local name="${1:-psm-mainnet-tests-$(date +%s)}"
-  echo -e "${BLUE}[harness]${NC} Creating Mainnet VNet: $name"
+_create_and_fund_mainnet() {
+  echo -e "${BLUE}[harness]${NC} Creating Mainnet VNet: $MAINNET_SLUG"
   local result
-  result=$(forktender create --name "$name" --chain 1 --explorer --json)
+  result=$(forktender create --name "PSM V2 Mainnet Tests" --slug "$MAINNET_SLUG" --chain 1 --explorer --json)
   MAINNET_VNET_ID=$(echo "$result" | jq -r '.vnet.id')
   MAINNET_VNET_URL=$(forktender get "$MAINNET_VNET_ID" --show-secrets --json | jq -r '.vnet.admin_rpc_url')
-  echo -e "${GREEN}[harness]${NC} Mainnet VNet ready: $MAINNET_VNET_ID"
+  CREATED_MAINNET_THIS_SESSION=true
+  echo -e "${GREEN}[harness]${NC} Mainnet VNet created: $MAINNET_VNET_ID"
+
+  echo -e "${BLUE}[harness]${NC} Funding Mainnet accounts..."
+  fund_eth "$MAINNET_VNET_URL" "$PSM_OWNER" 10
+  fund_eth "$MAINNET_VNET_URL" "$TEST_USER_1" 10
+  fund_erc20_max "$MAINNET_VNET_URL" "$MAINNET_USDC" "$TEST_USER_1"
+  fund_eth "$MAINNET_VNET_URL" "$TEST_USER_2" 10
+  fund_erc20_max "$MAINNET_VNET_URL" "$MAINNET_USDC" "$TEST_USER_2"
+  fund_eth "$MAINNET_VNET_URL" "$TEST_GUARDIAN" 10
+  for psm in "${MAINNET_PSMS[@]}"; do
+    fund_erc20_max "$MAINNET_VNET_URL" "$MAINNET_MAI" "$psm"
+  done
+  echo -e "${GREEN}[harness]${NC} Mainnet accounts funded"
+
+  MAINNET_FUNDED_SNAPSHOT=$(take_snapshot "$MAINNET_VNET_URL")
+  echo -e "${GREEN}[harness]${NC} Mainnet funded-baseline snapshot: $MAINNET_FUNDED_SNAPSHOT"
 }
 
-# Fund all PSMs on a chain with MAI so deposits can work.
-# Deployed PSMs start with 0 MAI — they need MAI liquidity to send to depositors.
-fund_psms_with_mai() {
-  local url="$1"
-  if [[ "$url" == "$BASE_VNET_URL" ]]; then
-    for psm in "${BASE_PSMS[@]}"; do
-      fund_erc20_max "$url" "$BASE_MAI" "$psm"
-    done
-  else
-    for psm in "${MAINNET_PSMS[@]}"; do
-      fund_erc20_max "$url" "$MAINNET_MAI" "$psm"
-    done
-  fi
-}
-
-# Ensure a Base VNet exists — creates one if $BASE_VNET_URL is empty (standalone mode)
+# Ensure a Base VNet exists — reuses by slug, creates + funds if needed.
 ensure_base_vnet() {
-  if [[ -n "$BASE_VNET_URL" ]]; then
-    return 0  # already set by run-all.sh
+  if [[ -n "$BASE_VNET_URL" && "$HARNESS_FRESH" != "true" ]]; then
+    return 0  # already resolved (by prior test file or env)
   fi
-  STANDALONE_VNET=true
-  create_base_vnet "psm-standalone-$(date +%s)"
-  fund_owner "$BASE_VNET_URL"
-  fund_test_user "$BASE_VNET_URL" "$TEST_USER_1"
-  fund_test_user "$BASE_VNET_URL" "$TEST_USER_2"
-  fund_eth "$BASE_VNET_URL" "$TEST_GUARDIAN" 10
-  fund_psms_with_mai "$BASE_VNET_URL"
-  trap standalone_cleanup EXIT
+
+  # --fresh: delete existing before re-creating
+  if [[ "$HARNESS_FRESH" == "true" && -n "$BASE_VNET_URL" ]]; then
+    echo -e "${YELLOW}[harness]${NC} --fresh: deleting existing Base VNet"
+    forktender delete "$BASE_SLUG" --json >/dev/null 2>&1 || true
+    BASE_VNET_URL=""
+    BASE_VNET_ID=""
+    BASE_FUNDED_SNAPSHOT=""
+  fi
+
+  # Try to reuse existing VNet by slug
+  local resolved
+  if resolved=$(_resolve_vnet "$BASE_SLUG"); then
+    BASE_VNET_ID=$(echo "$resolved" | awk '{print $1}')
+    BASE_VNET_URL=$(echo "$resolved" | awk '{print $2}')
+    echo -e "${GREEN}[harness]${NC} Reusing Base VNet: $BASE_VNET_ID"
+    # Revert to funded baseline if we have a snapshot, otherwise re-fund
+    if [[ -n "$BASE_FUNDED_SNAPSHOT" ]]; then
+      revert_snapshot "$BASE_VNET_URL" "$BASE_FUNDED_SNAPSHOT"
+    else
+      # VNet exists but no snapshot — take one now (assumes already funded from prior run)
+      BASE_FUNDED_SNAPSHOT=$(take_snapshot "$BASE_VNET_URL")
+    fi
+    return 0
+  fi
+
+  # No existing VNet — create and fund
+  _create_and_fund_base
+  trap _harness_exit EXIT
 }
 
 # Ensure a Mainnet VNet exists
 ensure_mainnet_vnet() {
-  if [[ -n "$MAINNET_VNET_URL" ]]; then
+  if [[ -n "$MAINNET_VNET_URL" && "$HARNESS_FRESH" != "true" ]]; then
     return 0
   fi
-  STANDALONE_VNET=true
-  create_mainnet_vnet "psm-standalone-mainnet-$(date +%s)"
-  fund_owner "$MAINNET_VNET_URL"
-  fund_test_user "$MAINNET_VNET_URL" "$TEST_USER_1"
-  fund_test_user "$MAINNET_VNET_URL" "$TEST_USER_2"
-  fund_eth "$MAINNET_VNET_URL" "$TEST_GUARDIAN" 10
-  fund_psms_with_mai "$MAINNET_VNET_URL"
-  trap standalone_cleanup EXIT
+
+  if [[ "$HARNESS_FRESH" == "true" && -n "$MAINNET_VNET_URL" ]]; then
+    echo -e "${YELLOW}[harness]${NC} --fresh: deleting existing Mainnet VNet"
+    forktender delete "$MAINNET_SLUG" --json >/dev/null 2>&1 || true
+    MAINNET_VNET_URL=""
+    MAINNET_VNET_ID=""
+    MAINNET_FUNDED_SNAPSHOT=""
+  fi
+
+  local resolved
+  if resolved=$(_resolve_vnet "$MAINNET_SLUG"); then
+    MAINNET_VNET_ID=$(echo "$resolved" | awk '{print $1}')
+    MAINNET_VNET_URL=$(echo "$resolved" | awk '{print $2}')
+    echo -e "${GREEN}[harness]${NC} Reusing Mainnet VNet: $MAINNET_VNET_ID"
+    if [[ -n "$MAINNET_FUNDED_SNAPSHOT" ]]; then
+      revert_snapshot "$MAINNET_VNET_URL" "$MAINNET_FUNDED_SNAPSHOT"
+    else
+      MAINNET_FUNDED_SNAPSHOT=$(take_snapshot "$MAINNET_VNET_URL")
+    fi
+    return 0
+  fi
+
+  _create_and_fund_mainnet
+  trap _harness_exit EXIT
 }
 
-standalone_cleanup() {
-  if [[ "$STANDALONE_VNET" == "true" ]]; then
-    cleanup
-  else
-    print_summary
-  fi
-}
-
-cleanup() {
-  echo ""
-  echo -e "${BLUE}[harness]${NC} Cleaning up VNets..."
-  if [[ -n "$BASE_VNET_ID" ]]; then
-    forktender delete "$BASE_VNET_ID" --json >/dev/null 2>&1 || true
-    echo -e "${GREEN}[harness]${NC} Deleted Base VNet: $BASE_VNET_ID"
-  fi
-  if [[ -n "$MAINNET_VNET_ID" ]]; then
-    forktender delete "$MAINNET_VNET_ID" --json >/dev/null 2>&1 || true
-    echo -e "${GREEN}[harness]${NC} Deleted Mainnet VNet: $MAINNET_VNET_ID"
+# Exit handler — only deletes VNets if --cleanup was passed
+_harness_exit() {
+  if [[ "$HARNESS_CLEANUP" == "true" ]]; then
+    echo ""
+    echo -e "${BLUE}[harness]${NC} --cleanup: deleting VNets..."
+    if [[ -n "$BASE_VNET_ID" ]]; then
+      forktender delete "$BASE_VNET_ID" --json >/dev/null 2>&1 || true
+      echo -e "${GREEN}[harness]${NC} Deleted Base VNet: $BASE_VNET_ID"
+    fi
+    if [[ -n "$MAINNET_VNET_ID" ]]; then
+      forktender delete "$MAINNET_VNET_ID" --json >/dev/null 2>&1 || true
+      echo -e "${GREEN}[harness]${NC} Deleted Mainnet VNet: $MAINNET_VNET_ID"
+    fi
   fi
   print_summary
 }
