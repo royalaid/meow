@@ -15,6 +15,18 @@ BASE_FUNDED_SNAPSHOT="${BASE_FUNDED_SNAPSHOT:-}"
 MAINNET_FUNDED_SNAPSHOT="${MAINNET_FUNDED_SNAPSHOT:-}"
 CREATED_BASE_THIS_SESSION=false
 CREATED_MAINNET_THIS_SESSION=false
+
+# Tenderly Starter plan: 50 cumulative blocks per VNet. The counter is
+# monotonic — evm_revert resets eth_blockNumber but NOT the internal counter.
+# Forktender tracks blocks per-VNet in SQLite (~/.cache/forktender/blocks.db).
+# The harness reads it via `forktender blocks <slug> --json`.
+VNET_BLOCK_LIMIT="${VNET_BLOCK_LIMIT:-50}"
+_BLOCK_WARNING_SHOWN=false
+
+# Forktender CLI retry config — let it handle transient TU window limits
+# (5000 TU/s window, resets in ~1s). 10 retries with 1.1s base backoff.
+export FORKTENDER_MAX_RETRIES="${FORKTENDER_MAX_RETRIES:-10}"
+export FORKTENDER_BACKOFF_BASE_MS="${FORKTENDER_BACKOFF_BASE_MS:-1100}"
 PASS_COUNT=0
 FAIL_COUNT=0
 SKIP_COUNT=0
@@ -31,6 +43,89 @@ YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
+# ── Block Budget Tracking ────────────────────────────────────────────────────
+# Tenderly's 50-block limit is cumulative and monotonic. evm_revert resets
+# eth_blockNumber but NOT the internal counter (no RPC to query it).
+# We track it ourselves by incrementing BLOCKS_MINED on every block-mining op.
+
+# SQLite DB path — same as forktender uses
+_BLOCKS_DB="$HOME/.cache/forktender/blocks.db"
+
+# Read blocks mined for current VNet from SQLite.
+_get_blocks() {
+  local vnet_id="${BASE_VNET_ID:-}"
+  if [[ -z "$vnet_id" ]]; then echo "0"; return; fi
+  sqlite3 "$_BLOCKS_DB" "SELECT COALESCE(blocks_mined, 0) FROM vnet_blocks WHERE vnet_id = '$vnet_id'" 2>/dev/null || echo "0"
+}
+
+# Increment block counter in SQLite. Called after every cast send.
+_record_block() {
+  local vnet_id="${BASE_VNET_ID:-}"
+  if [[ -z "$vnet_id" ]]; then return; fi
+  sqlite3 "$_BLOCKS_DB" "
+    INSERT INTO vnet_blocks (vnet_id, blocks_mined) VALUES ('$vnet_id', 1)
+    ON CONFLICT(vnet_id) DO UPDATE SET blocks_mined = blocks_mined + 1
+  " 2>/dev/null || true
+}
+
+# Check block budget. Call AFTER _record_block.
+# Warns at 80%, rotates VNet at limit.
+_check_block_budget() {
+  local count
+  count=$(_get_blocks)
+
+  if [[ $count -ge $VNET_BLOCK_LIMIT ]]; then
+    echo -e "${RED}[blocks]${NC} BLOCK BUDGET EXHAUSTED: ${count}/${VNET_BLOCK_LIMIT}. Rotating VNet..." >&2
+    _rotate_base_vnet
+    return
+  fi
+
+  if [[ $count -ge 40 && "$_BLOCK_WARNING_SHOWN" != "true" ]]; then
+    echo -e "  ${YELLOW}[blocks]${NC} WARNING: ${count}/${VNET_BLOCK_LIMIT} blocks used (80%)" >&2
+    _BLOCK_WARNING_SHOWN=true
+  fi
+}
+
+# Delete current Base VNet, create fresh one.
+_rotate_base_vnet() {
+  echo -e "${YELLOW}[harness]${NC} Rotating Base VNet (block limit reached)..."
+  forktender delete "$BASE_SLUG" --json >/dev/null 2>&1 || true
+  BASE_VNET_URL=""
+  BASE_VNET_ID=""
+  BASE_FUNDED_SNAPSHOT=""
+  _BLOCK_WARNING_SHOWN=false
+  _create_and_fund_base
+  echo -e "${GREEN}[harness]${NC} VNet rotated. Fresh budget: $(_get_blocks)/${VNET_BLOCK_LIMIT}"
+}
+
+# Simple retry wrapper — retries once after 2s on any failure.
+# With the harness counter, block-exhaustion -32004 never reaches here.
+# Any -32004 that does is a transient TU window limit (~1s reset).
+_rpc_with_retry() {
+  local url="$1"
+  shift
+  local output rc
+
+  set +e
+  output=$("$@" 2>&1)
+  rc=$?
+  set -e
+
+  if [[ $rc -eq 0 ]]; then
+    echo "$output"
+    return 0
+  fi
+
+  # Retry once after 2s for transient errors
+  sleep 2
+  set +e
+  output=$("$@" 2>&1)
+  rc=$?
+  set -e
+  echo "$output"
+  return $rc
+}
+
 # ── VNet Lifecycle ───────────────────────────────────────────────────────────
 # VNets are reused across runs via deterministic slugs. Create only when needed.
 # Use --cleanup to explicitly delete, --fresh to force re-create.
@@ -38,7 +133,7 @@ NC='\033[0m' # No Color
 BASE_SLUG="psm-v2-base-tests"
 MAINNET_SLUG="psm-v2-mainnet-tests"
 
-# Try to resolve an existing VNet by slug. Sets URL and ID vars if found.
+# Try to resolve an existing VNet by slug. Prints "id url".
 # Returns 0 if found, 1 if not found.
 _resolve_vnet() {
   local slug="$1"
@@ -68,6 +163,15 @@ _fund_and_snapshot_base() {
     fund_erc20_max "$BASE_VNET_URL" "$BASE_MAI" "$psm"
   done
   echo -e "${GREEN}[harness]${NC} Base accounts funded"
+  # Pre-approve the primary test PSM (Gauntlet Prime) for both test users.
+  # Each approve is 1 mined block. Baking them into the funded snapshot means
+  # individual tests don't burn blocks on redundant max-uint approvals.
+  echo -e "${BLUE}[harness]${NC} Pre-approving primary PSM (Gauntlet Prime)..."
+  approve "$BASE_VNET_URL" "$TEST_USER_1" "$BASE_USDC" "$BASE_GAUNTLET_PRIME_PSM" "$(cast max-uint)"
+  approve "$BASE_VNET_URL" "$TEST_USER_1" "$BASE_MAI" "$BASE_GAUNTLET_PRIME_PSM" "$(cast max-uint)"
+  approve "$BASE_VNET_URL" "$TEST_USER_2" "$BASE_USDC" "$BASE_GAUNTLET_PRIME_PSM" "$(cast max-uint)"
+  approve "$BASE_VNET_URL" "$TEST_USER_2" "$BASE_MAI" "$BASE_GAUNTLET_PRIME_PSM" "$(cast max-uint)"
+  echo -e "${GREEN}[harness]${NC} Primary PSM pre-approved (4 blocks)"
   BASE_FUNDED_SNAPSHOT=$(take_snapshot "$BASE_VNET_URL")
   echo -e "${GREEN}[harness]${NC} Base funded-baseline snapshot: $BASE_FUNDED_SNAPSHOT"
 }
@@ -79,6 +183,7 @@ _create_and_fund_base() {
   BASE_VNET_ID=$(echo "$result" | jq -r '.vnet.id')
   BASE_VNET_URL=$(forktender get "$BASE_VNET_ID" --show-secrets --json | jq -r '.vnet.admin_rpc_url')
   CREATED_BASE_THIS_SESSION=true
+  _BLOCK_WARNING_SHOWN=false
   echo -e "${GREEN}[harness]${NC} Base VNet created: $BASE_VNET_ID"
   _fund_and_snapshot_base
 }
@@ -96,6 +201,13 @@ _fund_and_snapshot_mainnet() {
     fund_erc20_max "$MAINNET_VNET_URL" "$MAINNET_MAI" "$psm"
   done
   echo -e "${GREEN}[harness]${NC} Mainnet accounts funded"
+  # Pre-approve the primary Mainnet PSM (Steakhouse) for both test users.
+  echo -e "${BLUE}[harness]${NC} Pre-approving primary PSM (Steakhouse)..."
+  approve "$MAINNET_VNET_URL" "$TEST_USER_1" "$MAINNET_USDC" "$MAINNET_STEAKHOUSE_PSM" "$(cast max-uint)"
+  approve "$MAINNET_VNET_URL" "$TEST_USER_1" "$MAINNET_MAI" "$MAINNET_STEAKHOUSE_PSM" "$(cast max-uint)"
+  approve "$MAINNET_VNET_URL" "$TEST_USER_2" "$MAINNET_USDC" "$MAINNET_STEAKHOUSE_PSM" "$(cast max-uint)"
+  approve "$MAINNET_VNET_URL" "$TEST_USER_2" "$MAINNET_MAI" "$MAINNET_STEAKHOUSE_PSM" "$(cast max-uint)"
+  echo -e "${GREEN}[harness]${NC} Primary PSM pre-approved (4 blocks)"
   MAINNET_FUNDED_SNAPSHOT=$(take_snapshot "$MAINNET_VNET_URL")
   echo -e "${GREEN}[harness]${NC} Mainnet funded-baseline snapshot: $MAINNET_FUNDED_SNAPSHOT"
 }
@@ -107,6 +219,7 @@ _create_and_fund_mainnet() {
   MAINNET_VNET_ID=$(echo "$result" | jq -r '.vnet.id')
   MAINNET_VNET_URL=$(forktender get "$MAINNET_VNET_ID" --show-secrets --json | jq -r '.vnet.admin_rpc_url')
   CREATED_MAINNET_THIS_SESSION=true
+  _BLOCK_WARNING_SHOWN=false
   echo -e "${GREEN}[harness]${NC} Mainnet VNet created: $MAINNET_VNET_ID"
   _fund_and_snapshot_mainnet
 }
@@ -198,13 +311,15 @@ _harness_exit() {
 
 take_snapshot() {
   local url="$1"
-  forktender rpc snapshot "$url" --json | jq -r '.result'
+  # snapshot does NOT mine a block on Tenderly
+  _rpc_with_retry "$url" forktender rpc snapshot "$url" --json | jq -r '.result'
 }
 
 revert_snapshot() {
   local url="$1"
   local snapshot_id="$2"
-  forktender rpc revert "$url" "$snapshot_id" --json >/dev/null
+  _record_block  # revert DOES mine a block on Tenderly
+  _rpc_with_retry "$url" forktender rpc revert "$url" "$snapshot_id" --json >/dev/null
 }
 
 # ── Time Manipulation ────────────────────────────────────────────────────────
@@ -212,9 +327,8 @@ revert_snapshot() {
 advance_time() {
   local url="$1"
   local seconds="$2"
-  forktender rpc increase-time "$url" "$seconds" --json >/dev/null
-  # Mine a block so the new timestamp takes effect
-  forktender rpc increase-blocks "$url" 1 --json >/dev/null
+  _record_block  # evm_increaseTime mines a block on Tenderly
+  _rpc_with_retry "$url" forktender rpc increase-time "$url" "$seconds" --json >/dev/null
 }
 
 # ── Account Funding ──────────────────────────────────────────────────────────
@@ -223,7 +337,8 @@ fund_eth() {
   local url="$1"
   local addr="$2"
   local ether="${3:-10}"
-  forktender rpc set-balance "$url" "$addr" "$ether" --json >/dev/null
+  _record_block  # cheatcodes mine a block on Tenderly
+  _rpc_with_retry "$url" forktender rpc set-balance "$url" "$addr" "$ether" --json >/dev/null
 }
 
 fund_erc20_max() {
@@ -232,7 +347,8 @@ fund_erc20_max() {
   local url="$1"
   local token="$2"
   local addr="$3"
-  forktender rpc set-max-erc20 "$url" "$token" "$addr" --json >/dev/null
+  _record_block  # cheatcodes mine a block on Tenderly
+  _rpc_with_retry "$url" forktender rpc set-max-erc20 "$url" "$token" "$addr" --json >/dev/null
 }
 
 # Fund a test user with ETH and USDC for a given chain.
@@ -272,13 +388,13 @@ fund_owner() {
 
 # ── Contract Interaction Helpers ─────────────────────────────────────────────
 
-# Read a view function (cast call)
+# Read a view function (cast call) — with rate limit retry
 psm_call() {
   local url="$1"
   local psm="$2"
   local sig="$3"
   shift 3
-  cast call "$psm" "$sig" "$@" --rpc-url "$url"
+  _rpc_with_retry "$url" cast call "$psm" "$sig" "$@" --rpc-url "$url"
 }
 
 # Gas limit for all transactions. Fork gas estimation underestimates for deep call
@@ -286,26 +402,30 @@ psm_call() {
 # 10M gas is generous but safe — real Base block limit is 60M.
 TX_GAS_LIMIT="${TX_GAS_LIMIT:-10000000}"
 
-# Send a transaction (cast send --unlocked)
+# Send a transaction (cast send --unlocked) — mines 1 block
 psm_send() {
   local url="$1"
   local from="$2"
   local psm="$3"
   local sig="$4"
   shift 4
-  cast send "$psm" "$sig" "$@" --from "$from" --unlocked --gas-limit "$TX_GAS_LIMIT" --rpc-url "$url" 2>&1
+  _rpc_with_retry "$url" cast send "$psm" "$sig" "$@" --from "$from" --unlocked --gas-limit "$TX_GAS_LIMIT" --rpc-url "$url"
+  _record_block
+  _check_block_budget
 }
 
-# Send a transaction and expect it to revert — returns 0 if it reverted, 1 if it succeeded
+# Send a transaction and expect it to revert — returns 0 if it reverted, 1 if it succeeded.
+# Mines 1 block regardless of revert (Tenderly mines the block even for reverted txs).
 expect_revert() {
   local url="$1"
   local from="$2"
   local psm="$3"
   local sig="$4"
   shift 4
+  _record_block
+  _check_block_budget
   local output
   if output=$(cast send "$psm" "$sig" "$@" --from "$from" --unlocked --gas-limit "$TX_GAS_LIMIT" --rpc-url "$url" 2>&1); then
-    # Check if the transaction reverted (status 0)
     local status
     status=$(echo "$output" | grep -i "status" | head -1 | grep -oE '0x[0-9a-fA-F]+|[0-9]+' | tail -1)
     if [[ "$status" == "0" || "$status" == "0x0" ]]; then
@@ -317,23 +437,25 @@ expect_revert() {
   fi
 }
 
-# Approve ERC20 spending
+# Approve ERC20 spending — mines 1 block
 approve() {
   local url="$1"
   local from="$2"
   local token="$3"
   local spender="$4"
   local amount="$5"
-  cast send "$token" "approve(address,uint256)" "$spender" "$amount" \
-    --from "$from" --unlocked --gas-limit "$TX_GAS_LIMIT" --rpc-url "$url" >/dev/null 2>&1
+  _rpc_with_retry "$url" cast send "$token" "approve(address,uint256)" "$spender" "$amount" \
+    --from "$from" --unlocked --gas-limit "$TX_GAS_LIMIT" --rpc-url "$url" >/dev/null
+  _record_block
+  _check_block_budget
 }
 
-# Read ERC20 balance
+# Read ERC20 balance — with rate limit retry
 balance_of() {
   local url="$1"
   local token="$2"
   local addr="$3"
-  cast call "$token" "balanceOf(address)(uint256)" "$addr" --rpc-url "$url"
+  _rpc_with_retry "$url" cast call "$token" "balanceOf(address)(uint256)" "$addr" --rpc-url "$url"
 }
 
 # ── Assertion Helpers ────────────────────────────────────────────────────────
@@ -417,17 +539,6 @@ begin_test() {
   echo -e "${BLUE}[TEST]${NC} $CURRENT_TEST"
 }
 
-pass() {
-  echo -e "  ${GREEN}PASS${NC}: $CURRENT_TEST"
-  PASS_COUNT=$((PASS_COUNT + 1))
-}
-
-fail() {
-  local reason="${1:-}"
-  echo -e "  ${RED}FAIL${NC}: $CURRENT_TEST ${reason}"
-  FAIL_COUNT=$((FAIL_COUNT + 1))
-}
-
 skip() {
   local reason="${1:-}"
   echo -e "  ${YELLOW}SKIP${NC}: $CURRENT_TEST ${reason}"
@@ -435,25 +546,53 @@ skip() {
 }
 
 # Run a test function, catch failures.
-# Temporarily disable errexit so the parent doesn't exit on test failure,
-# while the subshell uses set -e so assertion failures propagate correctly.
+# Takes a snapshot BEFORE the test and reverts AFTER — guaranteed cleanup even
+# if an assertion kills the subshell via set -e. Individual tests should NOT
+# call take_snapshot / revert_snapshot themselves.
 run_test() {
   local test_fn="$1"
   begin_test "$test_fn"
+  local pre_blocks
+  pre_blocks=$(_get_blocks)
+
+  # Snapshot all active VNets so we can revert regardless of test outcome
+  local base_snap="" mainnet_snap=""
+  if [[ -n "$BASE_VNET_URL" ]]; then
+    base_snap=$(take_snapshot "$BASE_VNET_URL")
+  fi
+  if [[ -n "$MAINNET_VNET_URL" ]]; then
+    mainnet_snap=$(take_snapshot "$MAINNET_VNET_URL")
+  fi
+
   local rc
   set +e
   ( set -e; "$test_fn" )
   rc=$?
   set -e
+
+  # ALWAYS revert — best-effort
+  if [[ -n "$base_snap" ]]; then
+    revert_snapshot "$BASE_VNET_URL" "$base_snap" || echo -e "  ${YELLOW}[warn]${NC} Base snapshot revert failed" >&2
+  fi
+  if [[ -n "$mainnet_snap" ]]; then
+    revert_snapshot "$MAINNET_VNET_URL" "$mainnet_snap" || echo -e "  ${YELLOW}[warn]${NC} Mainnet snapshot revert failed" >&2
+  fi
+
+  local post_blocks
+  post_blocks=$(_get_blocks)
+  local blocks_this_test=$((post_blocks - pre_blocks))
   if [[ "$rc" -eq 0 ]]; then
-    pass
+    echo -e "  ${GREEN}PASS${NC}: $CURRENT_TEST (+${blocks_this_test} blocks, ${post_blocks}/${VNET_BLOCK_LIMIT} total)"
+    PASS_COUNT=$((PASS_COUNT + 1))
   else
-    fail
+    echo -e "  ${RED}FAIL${NC}: $CURRENT_TEST (+${blocks_this_test} blocks, ${post_blocks}/${VNET_BLOCK_LIMIT} total)"
+    FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
 }
 
 print_summary() {
   echo ""
+  echo -e " Blocks mined: $(_get_blocks)/${VNET_BLOCK_LIMIT}"
   echo "════════════════════════════════════════════════════"
   echo -e " Results: ${GREEN}${PASS_COUNT} passed${NC}, ${RED}${FAIL_COUNT} failed${NC}, ${YELLOW}${SKIP_COUNT} skipped${NC}"
   echo "════════════════════════════════════════════════════"

@@ -25,6 +25,8 @@ done
 
 source "$RUNNER_DIR/lib/harness.sh"
 
+SUITE_FAILURES=0
+
 echo "╔══════════════════════════════════════════════════════╗"
 echo "║  PSM V2 Forktender Integration Tests                ║"
 echo "╚══════════════════════════════════════════════════════╝"
@@ -46,13 +48,22 @@ run_test_file() {
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo " Running: $name"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  # Export VNet state so child test scripts reuse the same VNets
-  export BASE_VNET_URL MAINNET_VNET_URL BASE_VNET_ID MAINNET_VNET_ID
-  export BASE_FUNDED_SNAPSHOT MAINNET_FUNDED_SNAPSHOT
-  export HARNESS_CLEANUP HARNESS_FRESH
+  # Each test file gets a fresh VNet. Tenderly Starter VNets have a 50-block cap
+  # that doesn't reset on evm_revert, so a single VNet can't survive all files.
+  # Clear state so ensure_base_vnet creates a new one (deletes old by slug first).
+  export BASE_VNET_URL="" MAINNET_VNET_URL=""
+  export BASE_VNET_ID="" MAINNET_VNET_ID=""
+  export BASE_FUNDED_SNAPSHOT="" MAINNET_FUNDED_SNAPSHOT=""
+  export HARNESS_FRESH=true
+  export HARNESS_CLEANUP
+  # Don't let a failing test file abort the whole suite
+  set +e
   bash "$file"
-  # After first test file runs, --fresh has done its job — don't re-delete on next file
-  export HARNESS_FRESH=false
+  local rc=$?
+  set -e
+  if [[ $rc -ne 0 ]]; then
+    SUITE_FAILURES=$((SUITE_FAILURES + 1))
+  fi
 }
 
 for test_file in \
@@ -73,3 +84,11 @@ for test_file in \
 done
 
 # Cleanup happens via _harness_exit trap (only if --cleanup was passed)
+
+if [[ $SUITE_FAILURES -gt 0 ]]; then
+  echo ""
+  echo "════════════════════════════════════════════════════"
+  echo " $SUITE_FAILURES test file(s) had failures"
+  echo "════════════════════════════════════════════════════"
+  exit 1
+fi
